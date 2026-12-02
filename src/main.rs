@@ -149,6 +149,9 @@ struct App {
     /// A tray menu requested by a click: (bar surface, item, module, item id).
     menu_req: Option<(ObjectId, Hit, usize, String)>,
     menu: Option<OpenMenu>,
+    /// The last closed menu: (module, item id, when). A click on its icon
+    /// right after the compositor dismissed it closes rather than reopens.
+    menu_closed: Option<(usize, String, Instant)>,
     /// Menu surface under the pointer and the position on it.
     menu_pointer: Option<(ObjectId, f64, f64)>,
     /// Serial of the last button press (menus grab the pointer with it).
@@ -187,6 +190,7 @@ impl App {
             hidden: false,
             menu_req: None,
             menu: None,
+            menu_closed: None,
             menu_pointer: None,
             last_serial: 0,
             dirty: true,
@@ -389,7 +393,19 @@ impl App {
                 let Some((sid, hit)) = origin else { return };
                 // A left click may open a menu too (items without Activate).
                 if let tray::Cmd::OpenMenu(id) | tray::Cmd::Activate(id) = cmd {
+                    // Clicking the icon of the open menu closes it. The
+                    // compositor may already have dismissed the menu for this
+                    // very click (it was outside the popup): then too.
+                    let open_here = self.menu.as_ref().is_some_and(|m| m.module == hit.module && &m.item == id);
+                    let just_closed = self.menu_closed.as_ref().is_some_and(|(mi, item, t)| {
+                        *mi == hit.module && item == id && t.elapsed() < Duration::from_millis(300)
+                    });
                     self.close_menu();
+                    if open_here || just_closed {
+                        self.menu_closed = None;
+                        self.menu_req = None;
+                        return;
+                    }
                     self.menu_req = Some((sid, hit, hit.module, id.clone()));
                 }
                 if let Some((_, m)) = self.modules.get_mut(hit.module) {
@@ -601,6 +617,7 @@ impl App {
 
     fn close_menu(&mut self) {
         if let Some(mut m) = self.menu.take() {
+            self.menu_closed = Some((m.module, m.item.clone(), Instant::now()));
             while let Some(l) = m.levels.pop() {
                 l.popup.destroy();
                 l.xdg.destroy();
