@@ -1,0 +1,56 @@
+# chaophraya-bar default configuration.
+# Copy to ~/.config/chaophraya-bar/config.toml and edit. Reload a running bar
+# with `pkill -USR2 chaophraya-bar`; check for mistakes with
+# `chaophraya-bar check-config`. See README.md for every option.
+
+[style]
+font = "monospace 10"
+background = "#00000080"     # #rrggbbaa
+foreground = "#d8d8d8"
+padding = 6                  # inside each module, left and right
+margin = 2                   # around each module
+
+# One [[bar]] per bar. Modules are listed by name; configure them below in
+# [module.NAME]. Bars appear on every output that shows a workspace.
+[[bar]]
+name = "main"
+position = "top"
+height = 22
+left = ["chaophraya/workspaces", "chaophraya/mode", "chaophraya/title"]
+center = ["clock"]
+right = ["pulseaudio", "backlight", "cpu", "memory", "battery", "tray"]
+
+[module."chaophraya/workspaces"]
+padding = 4
+color = "#707070"
+colors = { focused = "#ffffff", urgent = "#ff6b00", visible = "#a0a0a0" }
+
+[module."chaophraya/mode"]
+color = "#ff6b00"
+
+[module."chaophraya/title"]
+max_length = 60
+
+[module.clock]
+format = "{:%a %d %b %H:%M}"
+tooltip = "<big>{:%B %Y}</big>\n<tt>{calendar}</tt>"
+
+[module.pulseaudio]
+format = "VOL {volume}%"
+formats = { muted = "VOL muted" }
+on_click = "pavucontrol"
+
+[module.backlight]
+format = "BCK {percent}%"
+
+[module.cpu]
+format = "CPU {usage}%"
+
+[module.memory]
+format = "RAM {percentage}%"
+
+[module.battery]
+format = "BAT {capacity}%"
+states = { warning = 20, critical = 10 }
+colors = { critical = "#ff6b00" }
+tooltip = "{timeTo}"
