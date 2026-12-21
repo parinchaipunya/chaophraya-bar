@@ -191,6 +191,9 @@ pub struct ModuleConfig {
     /// notifications: days of logged notifications from earlier sessions to
     /// show (see `chaophraya-bar log-notification`; default 3).
     pub keep_days: Option<f64>,
+    /// notifications: most notifications listed in the menu (default 10);
+    /// "Show all…" has the rest.
+    pub max_items: Option<usize>,
 }
 
 /// 8-bit RGBA colour, written "#rrggbb" or "#rrggbbaa".
@@ -232,7 +235,7 @@ const MODULE_KEYS: &[(&str, &[&str])] = &[
     ("idle_inhibitor", &["icons"]),
     ("custom", &["exec", "return_type", "signal", "restart_interval"]),
     ("tray", &["icon_size"]),
-    ("notifications", &["viewer", "silent_toggle", "signal", "keep_days"]),
+    ("notifications", &["viewer", "silent_toggle", "signal", "keep_days", "max_items"]),
     ("chaophraya/workspaces", &[]),
     ("chaophraya/title", &[]),
     ("chaophraya/keyboard", &[]),
@@ -260,7 +263,12 @@ impl Config {
 
     /// Load `path` (default: the user's config, or the built-in one if there
     /// is none).
+    /// CHAOPHRAYA_DEFAULT_CONFIG=1 (unadvertised, shared with chaophraya, for
+    /// trying the defaults) ignores the user's file, reloads included.
     pub fn load(path: Option<&PathBuf>) -> Result<Config, String> {
+        if path.is_none() && std::env::var_os("CHAOPHRAYA_DEFAULT_CONFIG").is_some_and(|v| v == "1") {
+            return Self::parse(DEFAULT_CONFIG);
+        }
         let p = path.cloned().unwrap_or_else(Self::path);
         match std::fs::read_to_string(&p) {
             Ok(text) => Self::parse(&text).map_err(|e| format!("{}: {e}", p.display())),
@@ -335,6 +343,7 @@ fn module_specific_keys(m: &ModuleConfig) -> Vec<&'static str> {
     add(m.viewer.is_some(), "viewer");
     add(m.silent_toggle.is_some(), "silent_toggle");
     add(m.keep_days.is_some(), "keep_days");
+    add(m.max_items.is_some(), "max_items");
     v
 }
 

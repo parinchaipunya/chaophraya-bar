@@ -1060,13 +1060,25 @@ fn read_signals(fd: RawFd) -> Vec<i32> {
 
 // ---- main loop ------------------------------------------------------------
 
-fn run(config: Config, config_path: Option<PathBuf>) -> Result<(), String> {
+fn run(config: Config, config_path: Option<PathBuf>, config_error: Option<String>) -> Result<(), String> {
     let conn = Connection::connect_to_env().map_err(|e| format!("cannot connect to Wayland: {e}"))?;
     let mut queue = conn.new_event_queue();
     let qh = queue.handle();
     conn.display().get_registry(&qh, ());
     let sig = signal_fd();
     let mut app = App::new(qh, config, config_path);
+    if let Some(e) = config_error {
+        // A few seconds later: at login the notification daemon may not run
+        // yet (D-Bus starts it on demand by then).
+        let msg = format!("Config error, using the built-in default config:\n{e}");
+        match std::process::Command::new("sh")
+            .args(["-c", "sleep 3; exec notify-send -u critical -a chaophraya-bar chaophraya-bar \"$0\"", &msg])
+            .spawn()
+        {
+            Ok(c) => app.children.push(c),
+            Err(e) => eprintln!("chaophraya-bar: notify-send: {e}"),
+        }
+    }
     queue.roundtrip(&mut app).map_err(|e| e.to_string())?;
     if app.layer_shell.is_none() {
         return Err("the compositor has no wlr-layer-shell".into());
@@ -1200,7 +1212,16 @@ fn main() -> ExitCode {
         args.remove(i);
     }
     let result = match args.first().map(String::as_str) {
-        None => Config::load(config_path.as_ref()).and_then(|c| run(c, config_path)),
+        // A broken config still gives a bar: the built-in default, with a
+        // notification about the error.
+        None => match Config::load(config_path.as_ref()) {
+            Ok(c) => run(c, config_path, None),
+            Err(e) => {
+                eprintln!("chaophraya-bar: {e}");
+                eprintln!("chaophraya-bar: starting with the built-in default config");
+                Config::parse(config::DEFAULT_CONFIG).and_then(|c| run(c, config_path, Some(e)))
+            }
+        },
         Some("log-notification") => modules::notifications::log_notification(&args[1..]),
         Some("notifications") => {
             // Ignore a closed pipe (the pager quit early).

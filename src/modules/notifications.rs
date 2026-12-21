@@ -28,6 +28,8 @@ const EARLIER: i32 = -1000;
 /// Stack tag of re-shown earlier notifications (the logging script skips it).
 const RECALL_TAG: &str = "chaophraya-bar-recall";
 const DEFAULT_KEEP_DAYS: f64 = 3.0;
+/// Most notifications listed in the menu; "Show all…" has every one.
+const DEFAULT_MAX_ITEMS: usize = 10;
 /// app_id of the "Show all" window (for window rules).
 pub const VIEWER_APP_ID: &str = "chaophraya-bar-notifications";
 /// Name used for this module's menu (stands in for a tray item id).
@@ -362,7 +364,13 @@ impl Module for Notifications {
     fn command(&mut self, cmd: &Cmd) {
         match cmd {
             Cmd::OpenMenu(_) => {
-                let past = history();
+                let mut past = history();
+                let mut earlier = earlier(self.keep_days());
+                let total = past.len() + earlier.len();
+                let max = self.c.cfg.max_items.unwrap_or(DEFAULT_MAX_ITEMS);
+                past.truncate(max);
+                earlier.truncate(max - past.len());
+                let hidden = total - past.len() - earlier.len();
                 let entry = |id: i32, label: String, detail: String, enabled: bool| MenuEntry {
                     id,
                     label,
@@ -380,7 +388,7 @@ impl Module for Notifications {
                     let text = if p.summary.is_empty() { p.app.clone() } else { format!("{}: {}", p.app, p.summary) };
                     entry(p.id, one_line(&text, 60), age(p.timestamp), true)
                 }));
-                self.earlier = earlier(self.keep_days());
+                self.earlier = earlier;
                 if !self.earlier.is_empty() {
                     if entries.len() > first_past {
                         entries.push(sep());
@@ -391,12 +399,13 @@ impl Module for Notifications {
                         entry(EARLIER - i as i32, one_line(&text, 60), age(p.timestamp), true)
                     }));
                 }
-                if entries.len() == first_past {
+                if total == 0 {
                     entries.push(entry(0, "No past notifications".into(), String::new(), false));
                 }
-                let any = entries.len() > first_past + 1 || !past.is_empty();
+                let any = total > 0;
                 entries.push(sep());
-                entries.push(entry(SHOW_ALL, "Show all…".into(), String::new(), any));
+                let more = if hidden > 0 { format!("{hidden} more") } else { String::new() };
+                entries.push(entry(SHOW_ALL, "Show all…".into(), more, any));
                 entries.push(entry(CLEAR, "Clear all".into(), String::new(), any));
                 self.menu = Some((MENU.into(), entries));
             }

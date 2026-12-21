@@ -38,7 +38,9 @@ Run it from chaophraya's config:
 exec_always = ["pkill -x chaophraya-bar; exec chaophraya-bar"]
 ```
 
-Without a config file the built-in default (`default-config.toml`) is used.
+Without a config file the built-in default (`default-config.toml`) is used;
+so is it, with a notification about the error, when the config file doesn't
+load at startup.
 
 ```sh
 chaophraya-bar                      # run (config: ~/.config/chaophraya-bar/config.toml)
@@ -118,7 +120,7 @@ A name is a module type, optionally with `#suffix` to use one type twice
 | `idle_inhibitor` | `{icon}`, `{status}` | `activated`, `deactivated` | `icons = { activated = [...], deactivated = [...] }`; click toggles |
 | `custom/NAME` | `{}`/`{text}`, `{alt}`, `{percentage}` | the output's class | `exec`, `return_type = "json"`, `signal`, `interval`, `restart_interval` |
 | `tray` | | | `icon_size` (default 16), `spacing`; left click activates (or opens the menu of menu-only items), right click opens the menu |
-| `notifications` | `{count}` | `silent` (dunst paused), `empty`, `some` | dunst in one button: click for a menu with a **Silent mode** toggle, this session's notifications (dunst's history, `history_length` > 0 in dunstrc; choose one to show it again), **Earlier** ones from previous sessions, "Show all…" for every message in full, and "Clear all". dunst forgets its history on restart, so have a dunst script (`always_run_script = true`) run `chaophraya-bar log-notification` for each notification; it logs them to `$XDG_STATE_HOME/chaophraya-bar/notifications.jsonl` (mode 600) for `keep_days` days (default 3). Also `silent_toggle` (default `dunstctl set-paused toggle`), `viewer`, `signal` |
+| `notifications` | `{count}` | `silent` (dunst paused), `empty`, `some` | dunst in one button: click for a menu with a **Silent mode** toggle, this session's notifications (dunst's history, `history_length` > 0 in dunstrc; choose one to show it again), **Earlier** ones from previous sessions, "Show all…" for every message in full, and "Clear all". The menu lists the newest `max_items` (default 10); the rest are counted next to "Show all…". dunst forgets its history on restart, so have a dunst script (`always_run_script = true`) run `chaophraya-bar log-notification` for each notification; it logs them to `$XDG_STATE_HOME/chaophraya-bar/notifications.jsonl` (mode 600) for `keep_days` days (default 3). Also `silent_toggle` (default `dunstctl set-paused toggle`), `viewer`, `signal` |
 
 A custom module's command that keeps running updates the module with each
 line; one that exits gives its result (text, or `text\ntooltip\nclass`, or
