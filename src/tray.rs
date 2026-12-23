@@ -257,6 +257,8 @@ fn run(
 
     let mut loader = Loader::new();
     let mut items: HashMap<String, Addr> = HashMap::new();
+    // The menu last shown per item, to find clicked entries again.
+    let mut shown: HashMap<String, Vec<MenuEntry>> = HashMap::new();
     let emit = |e: Event| {
         events.send(e).is_ok() && unsafe { libc::write(wake.as_raw_fd(), b"x".as_ptr() as *const _, 1) } >= 0
     };
@@ -312,7 +314,7 @@ fn run(
                     refresh(&conn, &mut loader, icon_size, &id, &mut items, &emit);
                 }
             }
-            Internal::Cmd(c) => command(&conn, &items, c, &emit),
+            Internal::Cmd(c) => command(&conn, &items, &mut shown, c, &emit),
         }
     }
     Ok(())
@@ -378,7 +380,46 @@ fn refresh(
     }));
 }
 
-fn command(conn: &Connection, items: &HashMap<String, Addr>, c: Cmd, emit: &impl Fn(Event) -> bool) {
+/// An item's whole menu: AboutToShow, then GetLayout of the root.
+fn fetch_menu(conn: &Connection, bus: &str, menu: &str) -> zbus::Result<Vec<MenuEntry>> {
+    conn.call_method(Some(bus), menu, Some("com.canonical.dbusmenu"), "AboutToShow", &(0i32,)).ok();
+    let reply =
+        conn.call_method(Some(bus), menu, Some("com.canonical.dbusmenu"), "GetLayout", &(0i32, -1i32, Vec::<&str>::new()))?;
+    type Node = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
+    let (_, (_, _, children)) = reply.body().deserialize::<(u32, Node)>()?;
+    Ok(children.iter().filter_map(|c| parse_entry(c)).collect())
+}
+
+/// Where entry `id` sits: per level, its label and which of the same-label
+/// siblings it is.
+fn label_path(entries: &[MenuEntry], id: i32) -> Option<Vec<(String, usize)>> {
+    for (i, e) in entries.iter().enumerate() {
+        let step = || (e.label.clone(), entries[..i].iter().filter(|s| s.label == e.label).count());
+        if e.id == id {
+            return Some(vec![step()]);
+        }
+        if let Some(mut rest) = label_path(&e.children, id) {
+            rest.insert(0, step());
+            return Some(rest);
+        }
+    }
+    None
+}
+
+/// The id of the entry at `path` (see `label_path`).
+fn resolve_path(entries: &[MenuEntry], path: &[(String, usize)]) -> Option<i32> {
+    let ((label, nth), rest) = path.split_first()?;
+    let e = entries.iter().filter(|e| &e.label == label).nth(*nth)?;
+    if rest.is_empty() { Some(e.id) } else { resolve_path(&e.children, rest) }
+}
+
+fn command(
+    conn: &Connection,
+    items: &HashMap<String, Addr>,
+    shown: &mut HashMap<String, Vec<MenuEntry>>,
+    c: Cmd,
+    emit: &impl Fn(Event) -> bool,
+) {
     let id = match &c {
         Cmd::Activate(i) | Cmd::Secondary(i) | Cmd::Scroll(i, _) | Cmd::OpenMenu(i) | Cmd::MenuClick(i, _) => i,
     };
@@ -391,7 +432,7 @@ fn command(conn: &Connection, items: &HashMap<String, Addr>, c: Cmd, emit: &impl
         // nm-applet) only have a menu: show it, as waybar does.
         Cmd::Activate(id) => {
             if !item("Activate") && a.menu.is_some() {
-                command(conn, items, Cmd::OpenMenu(id), emit);
+                command(conn, items, shown, Cmd::OpenMenu(id), emit);
             }
         }
         Cmd::Secondary(_) => {
@@ -402,31 +443,29 @@ fn command(conn: &Connection, items: &HashMap<String, Addr>, c: Cmd, emit: &impl
         }
         Cmd::OpenMenu(id) => {
             let Some(menu) = &a.menu else { return };
-            let m = |method: &str, body: &(i32,)| {
-                conn.call_method(Some(a.bus.as_str()), menu.as_str(), Some("com.canonical.dbusmenu"), method, body).ok()
-            };
-            m("AboutToShow", &(0,));
-            let reply = conn.call_method(
-                Some(a.bus.as_str()),
-                menu.as_str(),
-                Some("com.canonical.dbusmenu"),
-                "GetLayout",
-                &(0i32, -1i32, Vec::<&str>::new()),
-            );
-            type Node = (i32, HashMap<String, OwnedValue>, Vec<OwnedValue>);
-            let entries: Vec<MenuEntry> = match reply.and_then(|r| r.body().deserialize::<(u32, Node)>()) {
-                Ok((_, (_, _, children))) => children.iter().filter_map(|c| parse_entry(c)).collect(),
+            let entries = match fetch_menu(conn, &a.bus, menu) {
+                Ok(e) => e,
                 Err(e) => {
                     eprintln!("chaophraya-bar: tray menu of {id}: {e}");
                     Vec::new()
                 }
             };
             if !entries.is_empty() {
+                shown.insert(id.clone(), entries.clone());
                 emit(Event::Menu(id, entries));
             }
         }
-        Cmd::MenuClick(_, item_id) => {
+        Cmd::MenuClick(id, item_id) => {
             if let Some(menu) = &a.menu {
+                // Some items (nm-applet) rebuild their whole menu every few
+                // seconds with fresh ids, so the id shown may be dead by the
+                // time it's clicked: find the same entry (by its label path)
+                // in the current menu and click that one.
+                let item_id = shown
+                    .remove(&id)
+                    .and_then(|old| label_path(&old, item_id))
+                    .and_then(|path| fetch_menu(conn, &a.bus, menu).ok().and_then(|now| resolve_path(&now, &path)))
+                    .unwrap_or(item_id);
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as u32).unwrap_or(0);
                 let r = conn.call_method(
                     Some(a.bus.as_str()),
@@ -540,5 +579,18 @@ mod tests {
         let px = |s: i32| (s, s, vec![255u8; (s * s * 4) as usize]);
         let i = best_pixmap(&vec![px(16), px(32), px(64)], 22).unwrap();
         assert_eq!(i.w, 22);
+    }
+
+    #[test]
+    fn stale_ids_resolve_by_label_path() {
+        let e = |id: i32, label: &str, children: Vec<MenuEntry>| MenuEntry {
+            id, label: label.into(), enabled: true, separator: false, toggle: None, children, detail: String::new(),
+        };
+        let old = vec![e(1, "Wi-Fi", vec![]), e(2, "Available", vec![e(3, "home", vec![]), e(4, "cafe", vec![]), e(5, "cafe", vec![])])];
+        let new = vec![e(10, "Wi-Fi", vec![]), e(20, "Available", vec![e(29, "new", vec![]), e(30, "home", vec![]), e(40, "cafe", vec![]), e(50, "cafe", vec![])])];
+        let p = label_path(&old, 5).unwrap();
+        assert_eq!(resolve_path(&new, &p), Some(50));
+        assert_eq!(resolve_path(&new, &label_path(&old, 3).unwrap()), Some(30));
+        assert_eq!(label_path(&old, 99), None);
     }
 }
